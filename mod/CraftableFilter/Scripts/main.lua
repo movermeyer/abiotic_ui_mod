@@ -2,8 +2,10 @@
 -- Right-clicking an ingredient in the inventory offers to show the recipes that use it, as an extra group on top; also
 -- its distillation, once the player has distilled it.
 -- Item tooltips also say in how many brews an item is used and what it distills to.
--- Client-side only: it changes nothing but this player's own widgets.
+-- The crafting screen gets a button that crafts a recipe's missing parts first, and remembers all previous recipes.
+-- Client-side only: it changes this player's own widgets, and crafts only through the game's own crafting screen.
 local logic = require("logic")
+local crafting = require("crafting")
 local game = require("game")
 
 local DEBUG = true          -- logs counts only, never item or recipe names
@@ -97,6 +99,9 @@ local function guard(feature, fn)
     if failures[feature] >= MAX_ERRORS then log(feature .. " switched off after repeated errors") end
 end
 
+local tick = 0
+local slowestPlan = 5
+
 local FACTS_TICKS = 60      -- how long the facts about the hovered item are kept
 local facts                 -- { row, tick, lines }
 local function describeHovered(player, tick)
@@ -110,7 +115,108 @@ local function describeHovered(player, tick)
     end
 end
 
-local tick, open, slowest = 0, false, 5
+-- Crafting screen: the button that crafts missing parts first, and the previous recipes.
+local PLAN_TICKS = 32       -- how often the plan is worked out again while the same recipe is selected
+local OUTCOME_TICKS = 150   -- how long the reason for stopping stays on the screen
+local BUTTON_CAPTION, CANCEL_CAPTION = "CRAFT %dx WITH PARTS", "CANCEL"
+local run                   -- the parts being crafted, see crafting.lua
+local plan                  -- { id, tick, most, info }: what the screen shows for the selected recipe
+local wanted = { times = 1 }    -- { id, times }: how many the player wants of the selected recipe
+local outcome               -- { text, tick }
+local history = { stack = {} }
+local place                 -- the crafting screen and character the state above belongs to
+
+local function noRecipes() return {} end
+-- Returns the plan, how often the recipe can be crafted, parts included, and how often without crafting any parts.
+local function makePlan(player, area, id)
+    local read, forItem = game.recipes(player, area)
+    local recipe = read(id)
+    if not recipe or not recipe.bench then return end
+    game.applyDiscount(area, recipe)
+    local stock = game.craftingStock(player, area)
+    local most = crafting.most(recipe, forItem, stock)
+    wanted.times = math.max(1, math.min(wanted.times, most))
+    return crafting.plan(recipe, forItem, stock, wanted.times), most, crafting.most(recipe, noRecipes, stock)
+end
+
+local function continueRun(player, area)
+    local controls = game.craftingControls(player, area)
+    if game.craftClicked(area) == "Craft" then
+        crafting.stop(run, "cancelled")
+        controls.cancel()
+    end
+    crafting.tick(run, controls)
+    if run.finished then
+        local text = crafting.outcome(run)
+        outcome = text and { text = text, tick = tick }
+        log(string.format("crafting with parts ended at step %d of %d after %.1f s: %s", run.at, #run.steps,
+            os.clock() - run.started, run.reason or "done"))
+        history.current = game.selectedRecipe(area)
+        run, plan, wanted = nil, nil, { times = 1 }
+        return
+    end
+    local progress = run.at .. "/" .. run.left
+    if run.shown ~= progress then
+        run.shown = progress
+        game.showCrafting(area, CANCEL_CAPTION, nil, nil, crafting.progress(run, game.itemName), log)
+    end
+end
+
+local function updateCrafting(player, slow)
+    local area = game.craftingArea(player)
+    if not area then run = nil; return end
+    local here = area:GetAddress() .. "/" .. player:GetAddress()
+    if place ~= here then       -- another world or character
+        place, run, plan, outcome, wanted, history = here, nil, nil, nil, { times = 1 }, { stack = {} }
+    end
+    if run then return continueRun(player, area) end
+    if not game.craftingVisible(area) or not game.readBook(area, log) then return end
+
+    local id = game.selectedRecipe(area)
+    local restore = crafting.track(history, id, game.previousRecipe(area))
+    if restore then game.setPreviousRecipe(area, restore) end
+    if wanted.id ~= id then
+        if wanted.id then outcome = nil end
+        wanted = { id = id, times = 1 }
+    end
+
+    local clicked = game.craftClicked(area)
+    if clicked and id and plan and plan.id == id and plan.most > 0 then
+        if clicked == "Craft" then
+            local fresh = makePlan(player, area, id)
+            if fresh and crafting.ready(fresh) and not area.IsCrafting then
+                run, outcome = crafting.start(fresh), nil
+                run.started = os.clock()
+                log(string.format("crafting with parts: %d steps, %d times", #fresh.steps, wanted.times))
+                return
+            end
+        else
+            local new = { Min = 1, Less = wanted.times - 1, More = wanted.times + 1, Max = crafting.MAX_TIMES }
+            wanted.times = math.max(1, new[clicked])        -- makePlan applies the upper limit
+        end
+        plan = nil
+    end
+    if plan and plan.id == id and not (slow and tick - plan.tick >= PLAN_TICKS) then return end
+
+    local started = os.clock()
+    plan = { id = id, tick = tick, most = 0, info = "" }
+    if id and not area.IsCrafting then
+        local new, most, direct = makePlan(player, area, id)
+        -- Only offered when the parts make a difference: the game's own button does the rest.
+        if new and most > direct then
+            plan.most, plan.info = most, crafting.describe(new, game.itemName)
+        elseif new and most == 0 and crafting.useful(new) then
+            plan.info = crafting.describe(new, game.itemName)
+        end
+    end
+    if outcome and tick - outcome.tick > OUTCOME_TICKS then outcome = nil end
+    local info = outcome and (outcome.text .. "\n" .. plan.info) or plan.info
+    game.showCrafting(area, plan.most > 0 and BUTTON_CAPTION:format(wanted.times) or nil, wanted.times, plan.most, info, log)
+    local ms = (os.clock() - started) * 1000
+    if DEBUG and ms > slowestPlan * 1.5 then slowestPlan = ms; log(string.format("slow plan: %.1f ms", ms)) end
+end
+
+local open, slowest = false, 5
 LoopInGameThreadWithDelay(TICK_MS, function()
     tick = tick + 1
     local slow = tick % SLOW_TICKS == 0
@@ -118,7 +224,11 @@ LoopInGameThreadWithDelay(TICK_MS, function()
     local player
     guard("inventory", function() player = game.playerWithInventoryOpen() end)
     open = player ~= nil
-    if not open then focus = nil; return end
+    if not open then
+        if run then log("crafting with parts ended: inventory closed") end
+        focus, run, plan, outcome = nil, nil, nil, nil
+        return
+    end
 
     guard("menu", function()
         local kind, row = game.clickedOption(player, MENU_CAPTIONS, logic.uses, log)
@@ -129,6 +239,10 @@ LoopInGameThreadWithDelay(TICK_MS, function()
         log(kind .. " page opened from the menu")
     end)
     guard("tooltip", function() describeHovered(player, tick) end)
+    guard("crafting", function()
+        local ok, err = pcall(updateCrafting, player, slow)
+        if not ok then run, plan = nil, nil; error(err, 0) end
+    end)
     if focus then focus.ticks = focus.ticks + 1 end
     if not slow then return end
 

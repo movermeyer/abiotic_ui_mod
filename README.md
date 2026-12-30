@@ -1,7 +1,7 @@
 # CraftableFilter
 
 A mod for [Abiotic Factor](https://store.steampowered.com/app/427410/) that makes it easier to see what you can cook,
-brew and mix with what you're carrying.
+brew and mix with what you're carrying, and to craft things that are made of other crafted things.
 
 ## Features
 
@@ -14,12 +14,22 @@ brew and mix with what you're carrying.
 - **Right-click lookup.** Right-click an item in your inventory to open the soups, brews or concoctions that use it, or
   its distillation. The matches are listed first.
 - **Item descriptions.** Hovering over an item also shows how many brews use it and what it distills to.
+- **Craft with parts.** When a recipe needs parts you don't have but can craft, the crafting screen lists them, along
+  with anything you're still missing. If you have everything, one button crafts the parts and then the item, up to
+  10 at once. Crafting takes about as long as it does by hand, and pressing the button again cancels it. Parts already
+  made stay in your inventory. Closing the inventory also ends it, and so does a part that doesn't fit in your backpack.
+- **Go back through recipes.** The crafting screen's button for the previous recipe goes back through all the recipes you
+  came from, not just one.
 - **No spoilers.** Undiscovered ingredients are never named. An item's recipes only show up once you've found the item,
   and its distillation only once you've distilled it.
 
 "You can make it" looks at your backpack and hotbar, and ignores the cooking pot.
 
-The mod only changes your own screen, not the world or your save.
+"Craft with parts" uses the same items as the game's own craft button, including those in containers near your bench. It
+doesn't craft parts that need a bench you're not at, and doesn't craft anything for "any of these" ingredients.
+
+The mod only changes your own screen. It crafts through the game's own crafting screen, and only when you press the
+button.
 
 ## Install
 
@@ -56,7 +66,8 @@ folder, and clear the launch options.
 ## Tested with
 
 Abiotic Factor 1.6.0.33428 and UE4SS v4.0.0, on Linux with Proton Experimental, in a world hosted by the player. Windows
-and joining someone else's world haven't been tested yet. A game update can break the mod until it is adjusted.
+and joining someone else's world haven't been tested yet. A game update can break the mod until it
+is adjusted.
 
 ## License
 
